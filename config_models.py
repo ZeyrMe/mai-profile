@@ -184,6 +184,11 @@ class Config(PluginConfigBase):
         description="实际透露后保留害羞语气的分钟数。",
         json_schema_extra={"label": "刚透露的持续时间", "hint": "到期后，同一会话谈起同一话题时自然接话。"},
     )
+    known_policy: str = Field(
+        default="之前已经对这个会话说过这件事，顺着话题自然接下去就好。",
+        description="再次谈起同一会话已经知道的设定时使用。",
+        json_schema_extra={"label": "已知设定语气", "input_type": "textarea"},
+    )
     private_policy: str = Field(
         default="这件事不想往外说，自然拒绝或者换个话题。",
         description="触发永久保密项时的回复引导。",

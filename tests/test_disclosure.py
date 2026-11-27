@@ -84,12 +84,39 @@ async def test_persistent_known_disclosures_are_bounded(tmp_path):
         1,
         module.Clarity.value.__globals__["time"].monotonic(),
     )
-    plugin.recent.add({"message_id": "m", "session_id": "s", "message_info": {"user_info": {"user_id": "u"}}})
+    judge = AsyncMock(return_value={"success": True, "response": "[0, 9, true]"})
+    plugin._set_context(SimpleNamespace(llm=SimpleNamespace(generate=judge)))
+    inbound = {
+        "message_id": "m",
+        "session_id": "s",
+        "processed_plain_text": "你有什么秘密？",
+        "message_info": {"user_info": {"user_id": "u"}, "group_info": {"group_id": "g"}},
+    }
+    plugin.recent.add(inbound)
+    message = {"session_id": "s", "processed_plain_text": "我换种说法把它告诉你吧。"}
+    await plugin.record_disclosure(message=message, sent=False, reply_message_id="m")
+    await plugin.record_disclosure(message=message, sent=True, reply_message_id="other")
+    judge.assert_not_awaited()
     await plugin.record_disclosure(
-        message={"session_id": "s", "processed_plain_text": "VALUE_SECRET"}, sent=True
+        message=message,
+        sent=True,
+        reply_message_id="m",
     )
     assert len(plugin.known) == 100
     assert "0" not in plugin.known
+    chat = module.ChatIdentity.from_message(inbound)
+    key = plugin.disclosure_key(chat, plugin.profile_entries()[0])
+    assert plugin.known[key] > 1
+    assert module.StateFile(plugin.store.path, {"schema_version": 1, "known": {}}).data["known"][key] > 1
+    plugin.known[key] = 1
+    other_member = module.ChatIdentity("qq", "other", "g", "s")
+    assert (
+        plugin.snapshot("秘密", "s", "other", other_member)["entries"][0]["policy"]
+        == plugin.config.known_policy
+    )
+    assert plugin.config.known_policy in plugin.hint({"session_id": "s", "reply_message_id": "m"})
+    other_group = module.ChatIdentity("qq", "other", "new-group", "new-stream")
+    assert plugin.snapshot("秘密", "new-stream", "other", other_group)["entries"][0]["status"] == "withheld"
 
 
 async def test_reset_action_erases_progress_and_console_does_not_show_facts():
