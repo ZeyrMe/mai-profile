@@ -384,6 +384,73 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             return {"action": "continue"}
         return inject(kwargs, "mai-profile", self.hint(kwargs), self.config.hint_chars)
 
+    @API("panel_snapshot", public=True, version="1")
+    async def api_panel_snapshot(self, topic: str = "", **kwargs):
+        entries_out = [
+            {
+                "key": row.key,
+                "value": row.value,
+                "disclosure": "private" if row.visibility == "private" else row.disclosure,
+                "visibility": row.visibility,
+                "resistance": row.resistance,
+                "teaser": row.teaser,
+                "topics": list(row.topics),
+            }
+            for row in self.profile_entries()
+            if row.key.strip() or row.value.strip()
+        ]
+        clarity_out = []
+        now_mono = time.monotonic()
+        for key in self.clarity.rows:
+            value = self.clarity.value(key, self.config, now_mono)
+            stage = (
+                "已公开"
+                if value >= self.config.reveal_threshold
+                else "已给线索"
+                if value >= self.config.teaser_threshold
+                else "未透露"
+            )
+            clarity_out.append(
+                {
+                    "stream_id": str(key[0]),
+                    "user_id": str(key[1]),
+                    "key": str(key[2]),
+                    "value": round(value, 4),
+                    "percent": int(round(value * 100)),
+                    "stage": stage,
+                }
+            )
+        probe_data = self.snapshot(topic.strip()) if topic and topic.strip() else None
+        return result(
+            {
+                "enabled": bool(self.config.enabled),
+                "mode": self.config.mode,
+                "routine_note": self.config.routine_note,
+                "likes_and_dislikes": self.config.likes_and_dislikes,
+                "freeform_text": self.config.freeform_text[:4000],
+                "privacy_boundary": self.config.privacy_boundary,
+                "entries": entries_out,
+                "clarity": clarity_out,
+                "known_count": len(self.known),
+                "thresholds": {
+                    "teaser": self.config.teaser_threshold,
+                    "reveal": self.config.reveal_threshold,
+                },
+                "probe": probe_data,
+            }
+        )
+
+    @API("panel_action", public=True, version="1")
+    async def api_panel_action(self, action: str, payload: dict | None = None, **kwargs):
+        if action == "reset_clarity":
+            self.receipt_generation += 1
+            self.clarity = Clarity()
+            self.known.clear()
+            if self.store:
+                await self.store.commit()
+            return result({"reset": True})
+        return result(error=f"未知操作: {action}")
+
 
 def create_plugin():
     return Plugin()
