@@ -74,6 +74,7 @@ def test_hint_matches_natural_routine_question():
 
 async def test_persistent_known_disclosures_are_bounded(tmp_path):
     plugin = make()
+    plugin.config.guarded_entries[0].value = "我读小学时家里养过一只叫栗子的橘猫。"
     plugin.store = module.StateFile(
         tmp_path / "disclosure.json",
         {"schema_version": 1, "known": {str(index): 1 for index in range(100)}},
@@ -84,7 +85,9 @@ async def test_persistent_known_disclosures_are_bounded(tmp_path):
         1,
         module.Clarity.value.__globals__["time"].monotonic(),
     )
-    judge = AsyncMock(return_value={"success": True, "response": "[0, 9, true]"})
+    judge = AsyncMock(
+        side_effect=[{"success": True, "response": "[]"}, {"success": True, "response": "[0, 9, true]"}]
+    )
     plugin._set_context(SimpleNamespace(llm=SimpleNamespace(generate=judge)))
     inbound = {
         "message_id": "m",
@@ -93,10 +96,14 @@ async def test_persistent_known_disclosures_are_bounded(tmp_path):
         "message_info": {"user_info": {"user_id": "u"}, "group_info": {"group_id": "g"}},
     }
     plugin.recent.add(inbound)
-    message = {"session_id": "s", "processed_plain_text": "我换种说法把它告诉你吧。"}
+    message = {"session_id": "s", "processed_plain_text": "小时候我家有只橘猫，叫栗子。"}
     await plugin.record_disclosure(message=message, sent=False, reply_message_id="m")
     await plugin.record_disclosure(message=message, sent=True, reply_message_id="other")
     judge.assert_not_awaited()
+    await plugin.record_disclosure(
+        message={**message, "processed_plain_text": "现在还不告诉你。"}, sent=True, reply_message_id="m"
+    )
+    assert "0" in plugin.known
     await plugin.record_disclosure(
         message=message,
         sent=True,
