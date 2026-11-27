@@ -35,5 +35,13 @@
     ]
   },
   "changelog": "CHANGELOG.md",
-  "plugin_type": "chat"
+  "plugin_type": "chat",
+  "display": {
+    "icon": {
+      "type": "local",
+      "value": "assets/icon.png",
+      "fallback": "user-round",
+      "background": "#FCF8EE"
+    }
+  }
 }
