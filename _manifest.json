@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "id": "zeyr.mai-profile",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "name": "麦设（麦麦人设扩展）",
   "description": "更灵活的麦麦角色人设与资料管理插件：支持分栏档案与纯文本双模式，按话题按需读取不占聊天上下文；未填写细节自动引导回复不瞎编，保密设定支持追问后逐步公开。支持 QQ 群聊/私聊白名单与 WebUI 配置。",
   "author": {
