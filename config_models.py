@@ -177,6 +177,13 @@ class Config(PluginConfigBase):
             "hint": "避免模型在遇到未填写的设定时自行编造新背景。",
         },
     )
+    revealed_minutes: int = Field(
+        default=20,
+        ge=1,
+        le=120,
+        description="实际透露后保留害羞语气的分钟数。",
+        json_schema_extra={"label": "刚透露的持续时间", "hint": "到期后，同一会话谈起同一话题时自然接话。"},
+    )
     private_policy: str = Field(
         default="这件事不想往外说，自然拒绝或者换个话题。",
         description="触发永久保密项时的回复引导。",
@@ -308,6 +315,13 @@ class Config(PluginConfigBase):
         le=10000,
         description="追问消息去重上限",
         json_schema_extra={"label": "去重消息上限", "hidden": True},
+    )
+    max_known_disclosures: int = Field(
+        default=5000,
+        ge=100,
+        le=50000,
+        description="持久化已披露关系记录上限",
+        json_schema_extra={"label": "已知设定上限", "hidden": True},
     )
     entries: list[ProfileEntry] = Field(
         default_factory=list,

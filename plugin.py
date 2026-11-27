@@ -1,3 +1,6 @@
+import hashlib
+import re
+import time
 from typing import Any
 
 from maibot_sdk import API, HookHandler, MaiBotPlugin, Tool
@@ -7,7 +10,9 @@ from maibot_sdk.types import HookOrder, ToolParameterInfo
 from .config_models import Config
 from .disclosure import Clarity
 from .ecosystem import ChatIdentity, EcosystemMixin
-from .runtime import RecentMessages, inject, optional_api, render, result
+from .runtime import RecentMessages, StateFile, inject, optional_api, render, result
+
+ROUTINE_TOPICS = ("routine", "作息", "几点睡", "几点起", "睡觉习惯")
 
 
 class Plugin(EcosystemMixin, MaiBotPlugin):
@@ -25,6 +30,8 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
         super().__init__()
         self.recent = RecentMessages()
         self.clarity = Clarity()
+        self.store = None
+        self.known = {}
 
     def console_text(self):
         entries = self.profile_entries()
@@ -61,6 +68,9 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
     async def on_config_widget_action(self, action_id):
         if action_id == "reset_clarity":
             self.clarity = Clarity()
+            self.known.clear()
+            if self.store:
+                await self.store.commit()
             return
         await super().on_config_widget_action(action_id)
 
@@ -68,9 +78,15 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
         return self.config.entries + self.config.basic_fields + self.config.guarded_entries
 
     async def on_load(self):
+        self.store = StateFile(
+            self.ctx.paths.data_dir / "disclosure.json", {"schema_version": 1, "known": {}}
+        )
+        self.known = self.store.data["known"]
         self.ctx.logger.info("麦设已加载")
 
     async def on_unload(self):
+        if self.store:
+            await self.store.flush()
         self.recent = RecentMessages()
 
     async def on_config_update(self, scope, config_data, version):
@@ -78,12 +94,20 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
 
     def matching(self, entry, topic):
         words = [entry.key, *entry.topics]
+        if entry.key in ("年龄", "age", "岁数"):
+            words.extend(("多大", "几岁", "多少岁"))
         for rule in self.config.trigger_rules:
             if rule.topic in entry.topics or rule.topic == entry.key:
                 words.extend(rule.words)
         return any(word and word.casefold() in topic.casefold() for word in words)
 
-    def snapshot(self, topic: str = "", stream_id="", user_id="") -> dict[str, Any]:
+    @staticmethod
+    def disclosure_key(chat, entry):
+        audience = chat.group_id if chat.kind == "group" else chat.user_id
+        material = f"{chat.platform}\0{chat.kind}\0{audience}\0{entry.key}\0{entry.value}"
+        return hashlib.sha256(material.encode()).hexdigest()
+
+    def snapshot(self, topic: str = "", stream_id="", user_id="", chat=None) -> dict[str, Any]:
         if not self.config.enabled:
             return {"entries": [], "boundary": "", "status": "disabled"}
         rows = []
@@ -101,9 +125,25 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             if entry.visibility == "triggered" and not hit:
                 continue
             if entry.disclosure == "shy":
+                known = (
+                    self.known.get(self.disclosure_key(chat, entry))
+                    if hit and chat and chat.kind != "unknown"
+                    else None
+                )
+                if known is not None:
+                    recent = time.time() - known < self.config.revealed_minutes * 60
+                    rows.append(
+                        {
+                            "key": entry.key,
+                            "value": entry.value,
+                            "status": "revealed" if recent else "known",
+                            "policy": self.config.revealed_policy if recent else "",
+                        }
+                    )
+                    continue
                 clarity = (
                     self.clarity.value((stream_id, user_id, entry.key), self.config)
-                    if stream_id and user_id
+                    if hit and stream_id and user_id
                     else 0
                 )
                 row = {"key": entry.key, "status": "withheld", "policy": self.config.withheld_policy}
@@ -114,7 +154,7 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
                 rows.append(row)
             else:
                 rows.append({"key": entry.key, "value": entry.value, "status": "public"})
-        routine = topic.casefold() in ("routine", "作息", "作息偏好")
+        routine = any(word in topic.casefold() for word in ROUTINE_TOPICS)
         if self.config.routine_note and (not topic or routine):
             rows.append({"key": "routine", "value": self.config.routine_note, "status": "public"})
         if self.config.likes_and_dislikes and (
@@ -124,7 +164,13 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
                 {"key": "likes_and_dislikes", "value": self.config.likes_and_dislikes, "status": "public"}
             )
         if self.config.mode == "freeform" and self.config.freeform_text:
-            rows.append({"key": "freeform", "value": self.config.freeform_text, "status": "public"})
+            paragraphs = [
+                part.strip() for part in re.split(r"[。！？\n]+", self.config.freeform_text) if part.strip()
+            ]
+            if topic and topic.casefold() not in ("档案", "人设", "profile"):
+                paragraphs = [part for part in paragraphs if topic.casefold() in part.casefold()]
+            if paragraphs:
+                rows.append({"key": "freeform", "value": "。".join(paragraphs), "status": "public"})
         return {
             "entries": rows,
             "boundary": self.config.privacy_boundary,
@@ -146,9 +192,7 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
     async def api_snapshot(self, topic: str = "", **kwargs):
         if kwargs.get("stream_id") and not await self.in_scope(**kwargs):
             return result(error="当前会话不在插件生效范围")
-        return result(
-            self.snapshot(topic, str(kwargs.get("stream_id") or ""), str(kwargs.get("user_id") or ""))
-        )
+        return result(self.snapshot(topic))
 
     @Tool(
         "query_self_profile",
@@ -160,21 +204,38 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
         if not await self.in_scope(**kwargs):
             return result(error="当前会话不在插件生效范围")
         chat = self.request_identity(kwargs)
-        return result(self.snapshot(topic, chat.stream_id, chat.user_id))
+        return result(self.snapshot(topic, chat.stream_id, chat.user_id, chat))
 
     @HookHandler("chat.receive.after_process")
     async def remember(self, message=None, **kwargs):
         if self.config.enabled and await self.in_scope(message, **kwargs):
-            self.recent.add(message or {})
             chat = ChatIdentity.from_message(message)
+            if (message or {}).get("is_bot"):
+                return {"action": "continue"}
             text = str((message or {}).get("processed_plain_text") or "").strip()
-            if chat.stream_id and chat.user_id and len(text) >= self.config.followup_min_chars:
+            self.recent.add(message or {})
+            if (
+                chat.stream_id
+                and chat.user_id
+                and len(text) >= self.config.followup_min_chars
+                and (
+                    chat.kind == "private"
+                    or text.endswith(("?", "？"))
+                    or (message or {}).get("is_mentioned")
+                )
+            ):
                 candidates = [
                     row
                     for row in self.profile_entries()
                     if row.disclosure == "shy" and row.visibility != "private" and self.matching(row, text)
                 ]
                 if candidates:
+                    bot = await optional_api(
+                        self.ctx, "zeyr.mai-circle.is_bot", platform=chat.platform, user_id=chat.user_id
+                    )
+                    if (bot or {}).get("value"):
+                        self.recent.rows.pop(str((message or {}).get("message_id") or ""), None)
+                        return {"action": "continue"}
                     relation = await optional_api(
                         self.ctx,
                         "zeyr.mai-circle.get_chat_weight",
@@ -195,22 +256,62 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
                         )
         return {"action": "continue"}
 
+    @HookHandler("send_service.after_send")
+    async def record_disclosure(self, message=None, sent=False, **kwargs):
+        if not sent or not self.config.enabled or not message:
+            return {"action": "continue"}
+        stream = str(message.get("stream_id") or message.get("session_id") or "")
+        text = str(message.get("processed_plain_text") or "")
+        changed = False
+        for inbound in self.recent.matched({"session_id": stream})[-3:] if stream else ():
+            chat = ChatIdentity.from_message(inbound)
+            for row in self.profile_entries():
+                if (
+                    row.disclosure != "shy"
+                    or row.visibility == "private"
+                    or not row.value.strip()
+                    or row.value not in text
+                ):
+                    continue
+                if (
+                    self.clarity.value((stream, chat.user_id, row.key), self.config)
+                    >= self.config.reveal_threshold
+                ):
+                    key = self.disclosure_key(chat, row)
+                    if key not in self.known:
+                        self.known[key] = time.time()
+                        while len(self.known) > self.config.max_known_disclosures:
+                            self.known.pop(next(iter(self.known)))
+                        changed = True
+        if changed and self.store:
+            await self.store.commit()
+        return {"action": "continue"}
+
     def hint(self, kwargs: dict) -> str:
+        if not self.config.enabled:
+            return ""
         messages = self.recent.matched(kwargs)
         # Match actual inbound text, never the host's static prompt instructions.
-        text = "\n".join(str(message.get("processed_plain_text") or "") for message in messages[-3:])
-        if (
-            not self.config.enabled
-            or not any(
-                word and word.casefold() in text.casefold()
-                for words in self.config.trigger_words.values()
-                for word in words
+        hits = [
+            message
+            for message in messages[-3:]
+            if (text := str(message.get("processed_plain_text") or ""))
+            and (
+                any(self.matching(entry, text) for entry in self.profile_entries())
+                or any(
+                    word and word.casefold() in text.casefold()
+                    for words in self.config.trigger_words.values()
+                    for word in words
+                )
+                or any(word in text.casefold() for word in ROUTINE_TOPICS)
             )
-            and not any(self.matching(entry, text) for entry in self.profile_entries())
-        ):
+        ]
+        if not hits:
             return ""
-        chat = self.request_identity(kwargs)
-        data = self.snapshot(text, chat.stream_id, chat.user_id)
+        latest = hits[-1]
+        text = str(latest.get("processed_plain_text") or "")
+        chat = ChatIdentity.from_message(latest)
+        data = self.snapshot(text, chat.stream_id, chat.user_id, chat)
         rows = [
             render(self.config.snapshot_template, **entry)
             if "value" in entry
@@ -218,8 +319,16 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             for entry in data["entries"]
         ]
         boundary = data["boundary"][: self.config.hint_chars]
-        content = "；".join(rows)[: max(0, self.config.hint_chars - len(boundary) - 1)]
-        return "；".join(filter(None, [content, boundary]))
+        if not rows and data.get("policy"):
+            rows = [data["policy"]]
+        remaining = self.config.hint_chars - len(boundary)
+        selected = []
+        for row in rows:
+            needed = len(row) + int(bool(selected or boundary))
+            if row and needed <= remaining:
+                selected.append(row)
+                remaining -= needed
+        return "；".join([*selected, boundary] if boundary else selected)
 
     @HookHandler("maisaka.planner.before_request", order=HookOrder.NORMAL)
     async def planner(self, **kwargs):

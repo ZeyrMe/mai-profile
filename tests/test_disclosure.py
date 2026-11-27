@@ -65,6 +65,33 @@ def test_unset_routine_and_freeform_are_explicit():
     assert "公开背景" in str(plugin.snapshot())
 
 
+def test_hint_matches_natural_routine_question():
+    plugin = make()
+    plugin.config.routine_note = "喜欢早起"
+    plugin.recent.add({"session_id": "s", "message_id": "m", "processed_plain_text": "你有什么睡觉习惯吗？"})
+    assert "喜欢早起" in plugin.hint({"session_id": "s"})
+
+
+async def test_persistent_known_disclosures_are_bounded(tmp_path):
+    plugin = make()
+    plugin.store = module.StateFile(
+        tmp_path / "disclosure.json",
+        {"schema_version": 1, "known": {str(index): 1 for index in range(100)}},
+    )
+    plugin.known = plugin.store.data["known"]
+    plugin.config.max_known_disclosures = 100
+    plugin.clarity.rows[("s", "u", "秘密")] = (
+        1,
+        module.Clarity.value.__globals__["time"].monotonic(),
+    )
+    plugin.recent.add({"message_id": "m", "session_id": "s", "message_info": {"user_info": {"user_id": "u"}}})
+    await plugin.record_disclosure(
+        message={"session_id": "s", "processed_plain_text": "VALUE_SECRET"}, sent=True
+    )
+    assert len(plugin.known) == 100
+    assert "0" not in plugin.known
+
+
 async def test_reset_action_erases_progress_and_console_does_not_show_facts():
     plugin = make()
     plugin.clarity.rows[("s", "u", "秘密")] = (1, 0)
