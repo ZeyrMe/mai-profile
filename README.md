@@ -9,6 +9,13 @@
 ![Standalone](https://img.shields.io/badge/独立运行-支持-blue)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey)
 
+| 项目 | 说明 |
+|---|---|
+| 当前版本 | `0.2.0` |
+| 兼容范围 | MaiBot `1.4.8+` / SDK `2.23.0` |
+| 额外依赖 | 无额外第三方依赖 |
+| 问题反馈 | [GitHub Issues](https://github.com/ZeyrMe/mai-profile/issues) |
+
 ## 功能介绍
 
 - **按需加载设定**：人设条目不会整段常驻上下文，只有在聊到相关关键词或模型调用工具核对时才会读取。
@@ -24,9 +31,19 @@
 
 ## 如何使用
 
-1. 将 `mai-profile/` 放到 MaiBot 的 `plugins/` 目录并重启宿主，在 WebUI 打开 **麦设** 配置页。
-2. 在 **基础设定** 中添加公开设定（如城市、专业），并填写 **作息习惯** 与 **喜好雷区**。
-3. 需要保密或逐步透露的内容可放在 **保密设定** 中，将公开方式设为 `shy` 或 `private` 后保存即可。
+1. **安装插件**（无额外第三方依赖，二选一即可）：
+   - 从 MaiBot WebUI 插件市场搜索 **麦设** 一键安装，或直接克隆到宿主 `plugins/` 目录并重启：
+     ```bash
+     cd /path/to/MaiBot/plugins
+     git clone https://github.com/ZeyrMe/mai-profile.git
+     ```
+2. 在 WebUI 打开 **麦设** 配置页，在 **基础设定** 中添加公开设定（如城市、专业），并填写 **作息习惯** 与 **喜好雷区**。
+3. 需要保密或逐步透露的内容放在 **保密设定** 中，将公开方式设为 `shy` 或 `private` 后保存即可。
+
+## 使用前注意
+
+- **与人设正文共存**：`freeform` 模式下的正文默认可被模型查询；不想直接说破或绝对保密的事实，统一放进 **保密设定**（`private` 条目在代码层不会传给模型）。
+- **验证加载成功**：启动日志出现 `麦设已加载`，且 WebUI 顶部状态面板能显示公开/保密条目计数即生效。
 
 <details>
 <summary>config.toml 配置示例</summary>
@@ -90,3 +107,12 @@ python3.13 -m venv .venv
 ```
 
 </details>
+
+## 同系列插件
+
+- [麦设（mai-profile）](https://github.com/ZeyrMe/mai-profile) — 一个更加灵活的麦麦人设扩展
+- [群关系（mai-circle）](https://github.com/ZeyrMe/mai-circle) — 可以自定义的人物标识和好感度系统
+- [今天是什么日子（mai-calendar）](https://github.com/ZeyrMe/mai-calendar) — 为麦麦提供日历、节假日与待办事项支持
+- [更好的搜索（better-search）](https://github.com/ZeyrMe/better-search) — 更自然的搜索，以及更丰富的搜索配置与网页抓取
+- [麦麦见闻（mai-insights）](https://github.com/ZeyrMe/mai-insights) — 订阅资讯与群聊话题，支持主动分享与聊天总结
+- [麦的一天（mai-day）](https://github.com/ZeyrMe/mai-day) — 为麦麦提供日常作息、日程安排与夜间安静控制

@@ -2,15 +2,18 @@
   "manifest_version": 2,
   "id": "zeyr.mai-profile",
   "version": "0.2.0",
-  "name": "麦设",
+  "name": "麦设 · 麦麦人设扩展",
   "description": "一个更加灵活的麦麦人设扩展",
   "author": {
     "name": "zeyr",
-    "url": "https://github.com/zeyr"
+    "url": "https://github.com/ZeyrMe"
   },
   "license": "MIT",
   "urls": {
-    "repository": "https://github.com/zeyr/mai-profile"
+    "repository": "https://github.com/ZeyrMe/mai-profile",
+    "homepage": "https://github.com/ZeyrMe/mai-profile",
+    "documentation": "https://github.com/ZeyrMe/mai-profile/blob/main/README.md",
+    "issues": "https://github.com/ZeyrMe/mai-profile/issues"
   },
   "host_application": {
     "min_version": "1.4.8",
@@ -26,7 +29,10 @@
     "api.call"
   ],
   "i18n": {
-    "default_locale": "zh-CN"
+    "default_locale": "zh-CN",
+    "supported_locales": [
+      "zh-CN"
+    ]
   },
   "changelog": "CHANGELOG.md",
   "plugin_type": "chat"
