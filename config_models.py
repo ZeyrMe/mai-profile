@@ -181,13 +181,20 @@ class Config(PluginConfigBase):
         default=20,
         ge=1,
         le=120,
-        description="实际透露后保留害羞语气的分钟数。",
-        json_schema_extra={"label": "刚透露的持续时间", "hint": "到期后，同一会话谈起同一话题时自然接话。"},
+        description="松口透露后维持羞涩语气的分钟数，过后转入已知设定记忆。",
+        json_schema_extra={
+            "label": "刚松口时长",
+            "hint": "单位：分钟（默认 20）。这段时间内再提起还带点嘴硬找补，到期后同一会话再问就自然接茬。",
+        },
     )
     known_policy: str = Field(
-        default="之前已经对这个会话说过这件事，顺着话题自然接下去就好。",
-        description="再次谈起同一会话已经知道的设定时使用。",
-        json_schema_extra={"label": "已知设定语气", "input_type": "textarea"},
+        default="这件事之前已经跟对方说过了，聊到时顺着话题自然接茬就行，不用装作刚坦白。",
+        description="同一会话再次提起已经坦白过的设定时，交给模型的接茬参考句式。",
+        json_schema_extra={
+            "label": "已知设定参考",
+            "input_type": "textarea",
+            "hint": "写在这里的句式会直接作为提醒参考交给模型，平时不常驻，只在再次被问起时出现。",
+        },
     )
     private_policy: str = Field(
         default="这件事不想往外说，自然拒绝或者换个话题。",
