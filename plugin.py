@@ -430,6 +430,7 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
                 "freeform_text": self.config.freeform_text[:4000],
                 "privacy_boundary": self.config.privacy_boundary,
                 "entries": entries_out,
+                "scope_summary": self.config.scope.model_dump(),
                 "clarity": clarity_out,
                 "known_count": len(self.known),
                 "thresholds": {
