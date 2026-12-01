@@ -431,6 +431,7 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
                 "privacy_boundary": self.config.privacy_boundary,
                 "entries": entries_out,
                 "scope_summary": self.config.scope.model_dump(),
+                "scope_overrides": self.effective_scope_overrides(),
                 "clarity": clarity_out,
                 "known_count": len(self.known),
                 "thresholds": {
@@ -443,6 +444,7 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
 
     @API("panel_action", public=True, version="1")
     async def api_panel_action(self, action: str, payload: dict | None = None, **kwargs):
+        data = dict(payload or {})
         if action == "reset_clarity":
             self.receipt_generation += 1
             self.clarity = Clarity()
@@ -450,6 +452,17 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             if self.store:
                 await self.store.commit()
             return result({"reset": True})
+        if action == "set_group_scope":
+            try:
+                platform = str(data.get("platform") or "qq").strip() or "qq"
+                group_id = str(data.get("group_id") or "").strip()
+                rule = str(data.get("rule") or "inherit").strip()
+                overrides = self.set_group_scope_override(platform, group_id, rule)
+                if self.store:
+                    await self.store.commit()
+                return result({"scope_overrides": overrides})
+            except ValueError as exc:
+                return result(error=str(exc))
         return result(error=f"未知操作: {action}")
 
 

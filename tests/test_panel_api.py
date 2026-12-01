@@ -32,3 +32,11 @@ async def test_panel_snapshot_probe_and_reset(plugin_class, tmp_path):
     assert reset_res["success"] is True
     assert plugin.known == {}
     assert len(plugin.clarity.rows) == 0
+
+    scoped = await plugin.api_panel_action(
+        "set_group_scope", {"platform": "qq", "group_id": "777888", "rule": "exclude"}
+    )
+    assert scoped["success"] is True
+    assert await plugin.target_in_scope("qq", group_id="777888") is False
+    snap2 = await plugin.api_panel_snapshot()
+    assert snap2["data"]["scope_overrides"]["qq:group:777888"] == "exclude"
