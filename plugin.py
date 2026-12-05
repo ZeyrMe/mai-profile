@@ -12,6 +12,7 @@ from maibot_sdk.types import HookOrder, ToolParameterInfo
 from .config_models import Config
 from .disclosure import Clarity
 from .ecosystem import ChatIdentity, EcosystemMixin
+from .llm_json import strip_json_fence
 from .runtime import RecentMessages, StateFile, inject, optional_api, render, result
 
 ROUTINE_TOPICS = ("routine", "作息", "几点睡", "几点起", "睡觉习惯")
@@ -322,7 +323,11 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             async with asyncio.timeout(3.5):
                 async with self.receipt_slots:
                     response = await self.ctx.llm.generate(instruction + material, max_tokens=64)
-            matched = json.loads(response.get("response") or "[]") if response.get("success") else []
+            matched = (
+                json.loads(strip_json_fence(response.get("response") or response.get("text") or "[]"))
+                if response.get("success")
+                else []
+            )
             if isinstance(matched, list):
                 return list(dict.fromkeys(i for i in matched if type(i) is int and 0 <= i < len(pending)))
         except Exception:

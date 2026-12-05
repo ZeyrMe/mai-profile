@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import pytest
 from conftest import module
 
 
@@ -72,7 +73,7 @@ def test_hint_matches_natural_routine_question():
     assert "喜欢早起" in plugin.hint({"session_id": "s"})
 
 
-async def test_persistent_known_disclosures_are_bounded(tmp_path):
+async def test_persistent_known_disclosures_are_bounded(tmp_path, json_wrap):
     plugin = make()
     plugin.config.guarded_entries[0].value = "我读小学时家里养过一只叫栗子的橘猫。"
     plugin.store = module.StateFile(
@@ -86,7 +87,10 @@ async def test_persistent_known_disclosures_are_bounded(tmp_path):
         module.Clarity.value.__globals__["time"].monotonic(),
     )
     judge = AsyncMock(
-        side_effect=[{"success": True, "response": "[]"}, {"success": True, "response": "[0, 9, true]"}]
+        side_effect=[
+            {"success": True, "response": "[]"},
+            {"success": True, "response": json_wrap("[0, 9, true]")},
+        ]
     )
     plugin._set_context(SimpleNamespace(llm=SimpleNamespace(generate=judge)))
     inbound = {
@@ -124,6 +128,39 @@ async def test_persistent_known_disclosures_are_bounded(tmp_path):
     assert plugin.config.known_policy in plugin.hint({"session_id": "s", "reply_message_id": "m"})
     other_group = module.ChatIdentity("qq", "other", "new-group", "new-stream")
     assert plugin.snapshot("秘密", "new-stream", "other", other_group)["entries"][0]["status"] == "withheld"
+
+
+@pytest.mark.parametrize("field", ["response", "text"])
+async def test_disclosure_model_indices_remain_filtered(json_wrap, field):
+    plugin = make()
+    pending = [("candidate", plugin.config.guarded_entries[0])]
+    plugin._set_context(
+        SimpleNamespace(
+            llm=SimpleNamespace(
+                generate=AsyncMock(
+                    return_value={"success": True, field: json_wrap('[0, 0, true, -1, 1, "0", 0.0]')}
+                )
+            )
+        )
+    )
+    assert await plugin.match_disclosures(pending, "自然转述") == [0]
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        {"success": False, "response": "```json\n[0]\n```"},
+        {"success": True, "response": "```json\n[0]"},
+        {"success": True, "response": "```json\n[0]\n```\n解释"},
+        {"success": True, "response": "说明：\n```json\n[0]\n```"},
+        {"success": True, "response": "```json\n[0,]\n```"},
+        {"success": True, "response": '```json\n{"index": 0}\n```'},
+    ],
+)
+async def test_invalid_disclosure_model_output_returns_no_matches(response):
+    plugin = make()
+    plugin._set_context(SimpleNamespace(llm=SimpleNamespace(generate=AsyncMock(return_value=response))))
+    assert await plugin.match_disclosures([("candidate", plugin.config.guarded_entries[0])], "设定") == []
 
 
 async def test_reset_action_erases_progress_and_console_does_not_show_facts():
