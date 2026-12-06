@@ -67,3 +67,20 @@ def test_legacy_trigger_config_roundtrips_before_sdk_default_merge():
     assert stored["trigger_rules"] == [{"topic": "测试主题", "words": ["测试词"]}]
     plugin.set_plugin_config(stored)
     assert plugin.config.trigger_words == {"测试主题": ["测试词"]}
+
+
+def test_matched_profile_fills_budget_before_privacy_boundary():
+    plugin = make(
+        entries=[{"key": "学校", "value": "公开学校", "topics": ["学校"]}],
+        privacy_boundary="边界" * 10,
+        hint_chars=22,
+    )
+    plugin.recent.add({"message_id": "m", "session_id": "s", "processed_plain_text": "学校在哪"})
+    text = plugin.hint({"session_id": "s"})
+    assert "公开学校" in text and "边界" not in text
+    assert len(text) <= 22
+
+
+def test_snapshot_routine_and_likes_use_chinese_keys():
+    plugin = make(routine_note="早起", likes_and_dislikes="喜欢猫")
+    assert {row["key"] for row in plugin.snapshot()["entries"]} == {"作息习惯", "喜好雷区"}

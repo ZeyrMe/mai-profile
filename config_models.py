@@ -362,13 +362,13 @@ class Config(PluginConfigBase):
         json_schema_extra={"label": "设定拼装格式", "hidden": True},
     )
     hint_chars: int = Field(
-        default=80,
+        default=120,
         ge=0,
         le=200,
         description="单轮往对话里轻提示的最多字数。",
         json_schema_extra={
             "label": "轻提示字数上限",
-            "hint": "默认 80 字，设为 0 可关闭主动提示（仅保留按需查询工具）。",
+            "hint": "默认 120 字，设为 0 可关闭主动提示（仅保留按需查询工具）。",
         },
     )
 

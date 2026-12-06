@@ -32,7 +32,7 @@ entries = []
 trigger_rules = []
 privacy_boundary = "只聊可以说的设定，不想说的事顺着话头带过。"
 snapshot_template = "{key}：{value}"
-hint_chars = 80
+hint_chars = 120
 
 [scope]
 mode = "all"

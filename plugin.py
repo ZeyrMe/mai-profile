@@ -164,13 +164,11 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
                 rows.append({"key": entry.key, "value": entry.value, "status": "public"})
         routine = any(word in topic.casefold() for word in ROUTINE_TOPICS)
         if self.config.routine_note and (not topic or routine):
-            rows.append({"key": "routine", "value": self.config.routine_note, "status": "public"})
+            rows.append({"key": "作息习惯", "value": self.config.routine_note, "status": "public"})
         if self.config.likes_and_dislikes and (
             not topic or any(word in topic for word in ("喜好", "雷区", "喜欢"))
         ):
-            rows.append(
-                {"key": "likes_and_dislikes", "value": self.config.likes_and_dislikes, "status": "public"}
-            )
+            rows.append({"key": "喜好雷区", "value": self.config.likes_and_dislikes, "status": "public"})
         if self.config.mode == "freeform" and self.config.freeform_text:
             paragraphs = [
                 part.strip() for part in re.split(r"[。！？\n]+", self.config.freeform_text) if part.strip()
@@ -365,17 +363,19 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             else str(entry.get("teaser") or entry.get("policy") or "")
             for entry in data["entries"]
         ]
-        boundary = data["boundary"][: self.config.hint_chars]
+        boundary = data["boundary"]
         if not rows and data.get("policy"):
             rows = [data["policy"]]
-        remaining = self.config.hint_chars - len(boundary)
+        remaining = self.config.hint_chars
         selected = []
         for row in rows:
-            needed = len(row) + int(bool(selected or boundary))
+            needed = len(row) + int(bool(selected))
             if row and needed <= remaining:
                 selected.append(row)
                 remaining -= needed
-        return "；".join([*selected, boundary] if boundary else selected)
+        if boundary and len(boundary) + int(bool(selected)) <= remaining:
+            selected.append(boundary)
+        return "；".join(selected)
 
     @HookHandler("maisaka.planner.before_request", order=HookOrder.NORMAL)
     async def planner(self, **kwargs):
