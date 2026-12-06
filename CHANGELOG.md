@@ -2,6 +2,14 @@
 
 本日志遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范。
 
+## [未发布]
+
+### 优化
+- **背景预算与中文字段**：`hint_chars` 默认提高至 `120`；优先保留命中人设与政策提示，仅在预算有余量时附带 `privacy_boundary`；`routine_note` 与 `likes_and_dislikes` 在查询快照中使用中文键名“作息习惯”与“喜好雷区”；跨插件总预算调整为 360 字并统一背景前缀。
+
+### 修复
+- 修复模型输出含 Markdown 代码块导致 `shy` 设定披露记录漏记的问题。
+
 ## [0.3.0] - 2026-11-27
 
 ### 新增
