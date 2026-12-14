@@ -167,7 +167,18 @@ def test_freeform_hint_centers_the_original_match_after_normalization(question, 
 
 @pytest.mark.parametrize(
     "question",
-    ["你喜欢什么运动？", "你喜欢游泳吗？", "你喜欢什么宠物？", "你喜欢什么电影？", "你喜欢滑冰吗？"],
+    [
+        "你喜欢什么运动？",
+        "你喜欢游泳吗？",
+        "你喜欢什么宠物？",
+        "你喜欢什么电影？",
+        "你喜欢滑冰吗？",
+        "你喜欢猫吗？",
+        "猫你喜欢吗？",
+        "你喜不喜欢猫？",
+        "电影你喜欢吗？",
+        "你最喜欢的电影是什么？",
+    ],
 )
 def test_specific_interest_does_not_fall_back_to_unrelated_hobbies(question):
     plugin = make(mode="freeform", freeform_text="爱好是喝茶。最喜欢日本料理。")
@@ -181,3 +192,16 @@ def test_freeform_matches_specific_subjects_without_a_category_dictionary():
     plugin = make(mode="freeform", freeform_text="爱好是喝茶。最喜欢日本料理。冬天去滑冰。")
     assert plugin.freeform_matches("你喜欢滑冰吗？") == ["冬天去滑冰"]
     assert plugin.freeform_matches("你平时都有哪些兴趣爱好？") == ["爱好是喝茶", "最喜欢日本料理"]
+
+
+@pytest.mark.parametrize("question", ["你喜欢猫吗？", "猫你喜欢吗？", "你喜不喜欢猫？", "你最喜欢的是猫吗？"])
+async def test_freeform_picks_a_one_character_subject_before_other_hobbies(question):
+    plugin = make(mode="freeform", freeform_text="爱好是散步。最喜欢日本料理。家里有一只猫。")
+    assert plugin.freeform_matches(question) == ["家里有一只猫"]
+    assert (await plugin.query_profile(question))["data"]["entries"][0]["value"] == "家里有一只猫"
+
+
+def test_freeform_fronted_subject_matches_even_without_the_word_like():
+    plugin = make(mode="freeform", freeform_text="爱好是散步。每周看电影。最喜欢喝茶。")
+    assert plugin.freeform_matches("电影你喜欢吗？") == ["每周看电影"]
+    assert plugin.freeform_matches("你有什么爱好？") == ["爱好是散步"]

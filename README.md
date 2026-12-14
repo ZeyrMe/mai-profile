@@ -2,7 +2,7 @@
 
 更灵活的麦麦角色人设与资料管理插件：支持分栏档案与纯文本双模式，按话题按需读取不占聊天上下文；未填写细节自动引导回复不瞎编，保密设定支持追问后逐步公开。支持 QQ 群聊/私聊白名单与 WebUI 配置。
 
-![Version](https://img.shields.io/badge/version-0.4.1-brightgreen)
+![Version](https://img.shields.io/badge/version-0.4.2-brightgreen)
 ![MaiBot](https://img.shields.io/badge/MaiBot-1.4.8%2B-2f81f7)
 ![SDK](https://img.shields.io/badge/SDK-2.23.0-0e8a16)
 ![Python](https://img.shields.io/badge/Python-3.12%2B-3776ab)
@@ -11,7 +11,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | `0.4.1` |
+| 当前版本 | `0.4.2` |
 | 兼容范围 | MaiBot `1.4.8+` / SDK `2.23.0` |
 | 额外依赖 | 无额外第三方依赖 |
 | 问题反馈 | [GitHub Issues](https://github.com/ZeyrMe/mai-profile/issues) |

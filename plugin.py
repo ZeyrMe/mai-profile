@@ -17,7 +17,11 @@ from .runtime import RecentMessages, StateFile, inject, optional_api, render, re
 
 ROUTINE_TOPICS = ("routine", "作息", "几点睡", "几点起", "睡觉习惯")
 INTEREST_TOPICS = ("爱好", "兴趣", "喜欢", "喜好")
-INTEREST_PATTERN = re.compile("|".join(INTEREST_TOPICS))
+INTEREST_PATTERN = re.compile("喜不喜欢|" + "|".join(INTEREST_TOPICS))
+INTEREST_FILLERS = re.compile(
+    r"都?有哪些|有啥|哪些|哪种|哪个|平常|一般|比如|特别|到底|说说|其实|"
+    r"(?:都|有|还|也|很|不|啥|么|呢|吧|吃|喝|玩|看|听|做|对|感)+"
+)
 QUESTION_WORDS = re.compile(
     r"[\W_]+|请问|告诉我|平时|最近|今天|现在|什么|怎么|有没有|能不能|可以|"
     r"你|您|我|吗|嘛|呀|啊|呢|的|最|是|了|会"
@@ -183,9 +187,16 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             word for group in FREEFORM_TOPICS if any(term in query for term in group) for word in group
         }
         specific = False
-        if interest := INTEREST_PATTERN.search(query):
-            subject = INTEREST_PATTERN.sub(" ", query[interest.end() :])
-            specific = any(len(part) >= 2 for part in QUESTION_WORDS.split(subject))
+        if INTEREST_PATTERN.search(query):
+            subject = INTEREST_PATTERN.sub(" ", query)
+            subjects = {
+                part
+                for part in QUESTION_WORDS.split(subject)
+                if part and not INTEREST_FILLERS.fullmatch(part)
+            }
+            if subjects:
+                words.update(subjects)
+                specific = True
         for category, terms in FREEFORM_CATEGORIES.items():
             if category in query:
                 words.update(terms)
