@@ -44,6 +44,55 @@ async def test_reads_never_advance_and_inbound_messages_are_idempotent():
     assert "PRIVATE_SECRET" not in str(plugin.snapshot("地址", "s", "u"))
 
 
+async def test_ambiguous_group_queries_and_hints_do_not_borrow_clarity():
+    plugin = make()
+    for actor in ("first", "last"):
+        plugin.recent.add(
+            {
+                "session_id": "room",
+                "message_id": actor,
+                "processed_plain_text": "你有什么秘密？",
+                "message_info": {"user_info": {"user_id": actor}, "group_info": {"group_id": "g"}},
+            }
+        )
+    plugin.clarity.rows[("room", "last", "秘密")] = (1, module.time.monotonic())
+    group = {"stream_id": "room", "group_id": "g"}
+    for args in (group, {**group, "user_id": "first"}, {"stream_id": "room"}):
+        assert "VALUE_SECRET" not in str(await plugin.query_profile("秘密", **args))
+        assert "VALUE_SECRET" not in plugin.hint(args)
+    assert "VALUE_SECRET" in str(await plugin.query_profile("秘密", user_id="last", **group))
+    assert "VALUE_SECRET" in plugin.hint({**group, "reply_message_id": "last"})
+    assert "VALUE_SECRET" not in plugin.hint({"stream_id": "other", "reply_message_id": "last"})
+    assert "VALUE_SECRET" not in plugin.hint({**group, "reply_message_id": "missing"})
+    assert "VALUE_SECRET" not in plugin.hint({**group, "user_id": "first", "reply_message_id": "last"})
+    chat = module.ChatIdentity.from_message(group)
+    plugin.known[plugin.disclosure_key(chat, plugin.config.guarded_entries[0])] = module.time.time()
+    assert "VALUE_SECRET" in str(await plugin.query_profile("秘密", **group))
+
+
+async def test_guarded_entries_default_to_private_in_config_and_webui():
+    plugin = module.Plugin()
+    plugin.set_plugin_config(
+        {
+            "plugin": {"config_version": "0.1.0"},
+            "basic_fields": [{"key": "昵称", "value": "麦麦"}],
+            "guarded_entries": [
+                {"key": "地址", "value": "HIDDEN_VALUE", "teaser": "HIDDEN_HINT"},
+                {"key": "爱好", "value": "篮球", "disclosure": "public"},
+            ],
+        }
+    )
+    assert plugin.config.guarded_entries[0].disclosure == "private"
+    assert plugin.snapshot("爱好")["entries"][0]["value"] == "篮球"
+    assert plugin.snapshot("昵称")["entries"][0]["value"] == "麦麦"
+    assert "HIDDEN" not in str(await plugin.query_profile("地址"))
+    assert "HIDDEN" not in str(await plugin.api_panel_snapshot(topic="地址"))
+    fields = module.Plugin.build_config_schema()["sections"]["general"]["fields"]
+    assert fields["guarded_entries"]["item_fields"]["disclosure"]["default"] == "private"
+    reset = next(widget for widget in plugin.config_widgets if widget.id == "reset_clarity")
+    assert "已公开记录" in reset.confirmation
+
+
 def test_clarity_decays_and_teaser_has_no_original_value():
     plugin = make()
     key = ("s", "u", "秘密")

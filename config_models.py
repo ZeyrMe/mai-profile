@@ -67,6 +67,14 @@ class ProfileEntry(PluginConfigBase):
     )
 
 
+class GuardedEntry(ProfileEntry):
+    disclosure: Literal["private", "shy", "public"] = Field(
+        default="private",
+        description="默认始终保密。只有选择 shy 才允许追问松口，选择 public 会直接公开。",
+        json_schema_extra=ProfileEntry.model_fields["disclosure"].json_schema_extra,
+    )
+
+
 class TriggerRule(PluginConfigBase):
     topic: str = Field(
         default="",
@@ -160,13 +168,13 @@ class Config(PluginConfigBase):
             "hint": "概括喜好与忌口；平时不占用上下文，聊到相关话题时才会读取。",
         },
     )
-    guarded_entries: list[ProfileEntry] = Field(
+    guarded_entries: list[GuardedEntry] = Field(
         default_factory=list,
         description="不希望直接回答的设定，可设为始终保密或多次追问后公开。",
         json_schema_extra={
             "label": "保密设定",
             "order": 7,
-            "hint": "公开方式选 shy（随追问进度逐步透露，可附带提示线索）或 private（始终不传给模型）；追问难度选 low / medium / high。",
+            "hint": "默认 private（始终保密）。选 shy 可随追问逐步透露，选 public 会直接公开。",
         },
     )
     unset_policy: str = Field(

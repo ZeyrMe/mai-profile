@@ -16,6 +16,12 @@ from .llm_json import strip_json_fence
 from .runtime import RecentMessages, StateFile, inject, optional_api, render, result
 
 ROUTINE_TOPICS = ("routine", "作息", "几点睡", "几点起", "睡觉习惯")
+INTEREST_TOPICS = ("爱好", "兴趣", "喜欢", "喜好")
+INTEREST_PATTERN = re.compile("|".join(INTEREST_TOPICS))
+QUESTION_WORDS = re.compile(
+    r"[\W_]+|请问|告诉我|平时|最近|今天|现在|什么|怎么|有没有|能不能|可以|"
+    r"你|您|我|吗|嘛|呀|啊|呢|的|最|是|了|会"
+)
 FREEFORM_TOPICS = (
     (*ROUTINE_TOPICS, "起床", "睡觉", "点睡", "点起", "早睡", "早起", "熬夜", "晚睡", "午睡"),
     ("年龄", "岁数", "多大", "几岁", "多少岁", "age"),
@@ -23,8 +29,41 @@ FREEFORM_TOPICS = (
     ("学校", "大学", "读书", "上学", "就读"),
     ("城市", "住哪", "住在", "居住", "定居"),
     ("老家", "家乡", "哪里人", "哪儿人", "来自"),
-    ("爱好", "兴趣", "喜欢", "喜好"),
+    INTEREST_TOPICS,
 )
+FREEFORM_CATEGORIES = {
+    "宠物": ("养猫", "养狗", "养鸟", "养鱼", "养兔", "养仓鼠", "养乌龟"),
+    "运动": ("跑步", "游泳", "骑车", "骑行", "健身", "爬山", "篮球", "足球", "羽毛球", "网球"),
+}
+PET_CLASSIFIERS = re.compile(
+    r"养[过了着]?(?:[一二两三四五六七八九十几多\d]*[只条头个])?(?=猫|狗|鸟|鱼|兔|仓鼠|乌龟)"
+)
+
+
+def freeform_hit(text, tiers):
+    folded = text.casefold()
+    normalized = PET_CLASSIFIERS.sub("养", folded)
+    for rank, terms in enumerate(tiers):
+        hits = [(len(term), -position) for term in terms if (position := normalized.find(term)) >= 0]
+        if rank == 1 and "年龄" in terms and (age := re.search(r"(?<!\d)\d+\s*岁", normalized)):
+            hits.append((len(age[0]), -age.start()))
+        if not hits:
+            continue
+        size, position = max(hits)
+        start, end = -position, -position + size
+        if len(normalized) != len(folded):
+            for match in PET_CLASSIFIERS.finditer(folded):
+                if match.start() >= end:
+                    break
+                removed = len(match[0]) - 1
+                if match.start() < start:
+                    start += removed
+                end += removed
+        if len(folded) != len(text):
+            offsets = [index for index, char in enumerate(text) for _ in char.casefold()]
+            start, end = offsets[start], offsets[end - 1] + 1
+        return rank, start, end
+    return None
 
 
 class Plugin(EcosystemMixin, MaiBotPlugin):
@@ -33,8 +72,8 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
         ConfigWidget(
             id="reset_clarity",
             kind="action",
-            label="重置追问进度",
-            confirmation="重置所有会话的追问进度？",
+            label="重置追问进度与已公开记录",
+            confirmation="确认清空所有会话的追问进度与已公开记录？",
         ),
     ]
 
@@ -134,43 +173,55 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
                 words.extend(rule.words)
         return any(word and word.casefold() in topic.casefold() for word in words)
 
+    def freeform_terms(self, topic):
+        query = PET_CLASSIFIERS.sub("养", topic.strip().casefold())
+        words = {part for part in QUESTION_WORDS.split(query) if len(part) >= 2}
+        pairs = {pair for word in words for pair in re.findall(r"(?=([\u3400-\u9fff]{2}))", word)}
+        if len(query) >= 2 or (query.isalnum() and query not in "你您我吗嘛呀啊呢的是了会"):
+            words.add(query)
+        aliases = {
+            word for group in FREEFORM_TOPICS if any(term in query for term in group) for word in group
+        }
+        specific = False
+        if interest := INTEREST_PATTERN.search(query):
+            subject = INTEREST_PATTERN.sub(" ", query[interest.end() :])
+            specific = any(len(part) >= 2 for part in QUESTION_WORDS.split(subject))
+        for category, terms in FREEFORM_CATEGORIES.items():
+            if category in query:
+                words.update(terms)
+                specific = True
+        if specific:
+            for candidates in (words, aliases, pairs):
+                candidates.difference_update(INTEREST_TOPICS)
+        for rule in self.config.trigger_rules:
+            terms = [term.strip().casefold() for term in [rule.topic, *rule.words] if term.strip()]
+            if any(term in query for term in terms):
+                words.update(terms)
+        return words, aliases, pairs
+
     def freeform_matches(self, topic):
         if self.config.mode != "freeform" or not self.config.freeform_text:
             return []
         paragraphs = [
             part.strip() for part in re.split(r"[。！？!?；;\n]+", self.config.freeform_text) if part.strip()
         ]
-        query = topic.strip().casefold()
-        if query in ("", "档案", "人设", "profile"):
+        if topic.strip().casefold() in ("", "档案", "人设", "profile"):
             return paragraphs
-        words = {
-            part
-            for part in re.split(
-                r"[\W_]+|请问|告诉我|平时|最近|今天|现在|什么|怎么|有没有|能不能|可以|"
-                r"你|您|我|吗|嘛|呀|啊|呢|的|最|是|了|会",
-                query,
-            )
-            if len(part) >= 2
-        }
-        pairs = {pair for word in words for pair in re.findall(r"(?=([\u3400-\u9fff]{2}))", word)}
-        if len(query) >= 2 or (query.isalnum() and query not in "你您我吗嘛呀啊呢的是了会"):
-            words.add(query)
-        for rule in self.config.trigger_rules:
-            terms = [term.strip().casefold() for term in [rule.topic, *rule.words] if term.strip()]
-            if any(term in query for term in terms):
-                words.update(terms)
-        for aliases in FREEFORM_TOPICS:
-            if any(alias in query for alias in aliases):
-                words.update(aliases)
-        matches = []
-        partial = []
+        tiers = self.freeform_terms(topic)
+        matches = [[] for _ in tiers]
         for part in paragraphs:
-            folded = part.casefold()
-            if any(word in folded for word in words) or ("年龄" in words and re.search(r"\d+\s*岁", part)):
-                matches.append(part)
-            elif pairs and not pairs.isdisjoint(re.findall(r"(?=([\u3400-\u9fff]{2}))", folded)):
-                partial.append(part)
-        return matches or partial
+            if hit := freeform_hit(part, tiers):
+                matches[hit[0]].append(part)
+        return next((items for items in matches if items), [])
+
+    def freeform_excerpt(self, text, topic, limit):
+        if len(text) <= limit:
+            return text
+        if hit := freeform_hit(text, self.freeform_terms(topic)):
+            _, left, right = hit
+            start = min(len(text) - limit, max(0, left - max(0, limit - (right - left)) // 2))
+            return text[start : start + limit]
+        return text[:limit]
 
     @staticmethod
     def disclosure_key(chat, entry):
@@ -241,16 +292,6 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             "policy": "" if rows else self.config.unset_policy,
         }
 
-    def request_identity(self, kwargs):
-        chat = ChatIdentity.from_message(
-            kwargs.get("message") or kwargs, kwargs.get("stream_id") or kwargs.get("session_id") or ""
-        )
-        if not chat.user_id:
-            messages = self.recent.matched(kwargs)
-            if messages:
-                chat = ChatIdentity.from_message(messages[-1])
-        return chat
-
     @API("get_snapshot", description="公开人设摘要，永不返回 private 字段", version="1", public=True)
     async def api_snapshot(self, topic: str = "", **kwargs):
         if kwargs.get("stream_id") and not await self.in_scope(**kwargs):
@@ -266,7 +307,9 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
     async def query_profile(self, topic: str = "", **kwargs):
         if not await self.in_scope(**kwargs):
             return result(error="当前会话不在插件生效范围")
-        chat = self.request_identity(kwargs)
+        chat = ChatIdentity.from_message(
+            kwargs.get("message") or kwargs, kwargs.get("stream_id") or kwargs.get("session_id") or ""
+        )
         return result(self.snapshot(topic, chat.stream_id, chat.user_id, chat))
 
     @HookHandler("chat.receive.after_process")
@@ -399,7 +442,18 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
     def hint(self, kwargs: dict) -> str:
         if not self.config.enabled:
             return ""
-        messages = self.recent.matched(kwargs)
+        request = ChatIdentity.from_message(kwargs)
+        anchor = str(kwargs.get("reply_message_id") or "")
+        messages = []
+        for message in self.recent.matched(kwargs):
+            sender = ChatIdentity.from_message(message)
+            if not request.stream_id or sender.stream_id != request.stream_id:
+                continue
+            if request.user_id and sender.user_id != request.user_id:
+                continue
+            if anchor and str(message.get("message_id") or "") != anchor:
+                continue
+            messages.append(message)
         # Match actual inbound text, never the host's static prompt instructions.
         hits = [
             message
@@ -421,16 +475,18 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
         latest = hits[-1]
         text = str(latest.get("processed_plain_text") or "")
         chat = ChatIdentity.from_message(latest)
-        data = self.snapshot(text, chat.stream_id, chat.user_id, chat)
+        actor = chat.user_id if anchor or request.user_id or chat.kind == "private" else ""
+        data = self.snapshot(text, chat.stream_id, actor, chat)
         rows = []
+        freeform = ""
         for entry in data["entries"]:
             if "value" not in entry:
                 rows.append(str(entry.get("teaser") or entry.get("policy") or ""))
             elif entry["key"] == "freeform":
-                rows.append(entry["value"][: self.config.hint_chars])
+                freeform = entry["value"]
             else:
-                text = render(self.config.snapshot_template, **entry)
-                rows.append("。".join(filter(None, (text, entry.get("policy")))))
+                rendered = render(self.config.snapshot_template, **entry)
+                rows.append("。".join(filter(None, (rendered, entry.get("policy")))))
         boundary = data["boundary"]
         if not rows and data.get("policy"):
             rows = [data["policy"]]
@@ -441,6 +497,11 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             if row and needed <= remaining:
                 selected.append(row)
                 remaining -= needed
+        room = remaining - int(bool(selected))
+        if freeform and room > 0:
+            excerpt = self.freeform_excerpt(freeform, text, room)
+            selected.append(excerpt)
+            remaining = room - len(excerpt)
         if boundary and len(boundary) + int(bool(selected)) <= remaining:
             selected.append(boundary)
         return "；".join(selected)

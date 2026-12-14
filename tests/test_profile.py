@@ -1,3 +1,4 @@
+import pytest
 from conftest import module
 
 
@@ -123,3 +124,60 @@ def test_freeform_matches_unconfigured_subjects_without_matching_question_partic
     assert plugin.snapshot("请问你打篮球吗？")["entries"][0]["value"] == "篮球打得不错"
     assert plugin.snapshot("你平时看电影吗？")["status"] == "unset"
     assert plugin.snapshot("我")["status"] == "unset"
+
+
+def test_freeform_pet_questions_allow_classifiers_but_do_not_mix_species():
+    plugin = make(mode="freeform", freeform_text="我家养了一只猫。邻居养了两条狗。喜欢喝茶。")
+    assert plugin.freeform_matches("你养猫吗？") == ["我家养了一只猫"]
+    assert plugin.freeform_matches("你养狗吗？") == ["邻居养了两条狗"]
+    assert plugin.freeform_matches("你养了什么宠物？") == ["我家养了一只猫", "邻居养了两条狗"]
+    assert not plugin.freeform_matches("你养兔子吗？")
+
+
+def test_freeform_uses_remaining_hint_budget_around_a_specific_hit():
+    plugin = make(
+        mode="freeform",
+        likes_and_dislikes="喜欢茶",
+        freeform_text="喜欢" + "茶" * 120 + "。" + "每天" * 40 + "喜欢爬山和跑步。",
+        hint_chars=24,
+    )
+    plugin.recent.add({"session_id": "room", "message_id": "msg", "processed_plain_text": "你喜欢爬山吗？"})
+    hint = plugin.hint({"session_id": "room"})
+    assert "喜欢茶" in hint and "爬山" in hint and len(hint) <= 24
+    assert "爬山" in plugin.freeform_matches("你喜欢什么运动？")[0]
+
+
+@pytest.mark.parametrize(
+    ("question", "prefix", "fact"),
+    [
+        ("你养猫吗？", "甲" * 160, "我家养了一只猫"),
+        ("你多大了？", "甲" * 160, "今年22岁"),
+        ("你养狗吗？", "养了三只猫" * 40, "还养了两条狗"),
+        ("你几岁了？", "ß" * 120, "今年 23 岁"),
+    ],
+)
+def test_freeform_hint_centers_the_original_match_after_normalization(question, prefix, fact):
+    text = prefix + fact + "乙" * 120
+    plugin = make(mode="freeform", freeform_text=text, hint_chars=40)
+    plugin.recent.add({"message_id": "m", "session_id": "s", "processed_plain_text": question})
+    assert plugin.freeform_matches(question) == [text]
+    hint = plugin.hint({"session_id": "s"})
+    assert fact in hint and hint in text and len(hint) <= 40
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["你喜欢什么运动？", "你喜欢游泳吗？", "你喜欢什么宠物？", "你喜欢什么电影？", "你喜欢滑冰吗？"],
+)
+def test_specific_interest_does_not_fall_back_to_unrelated_hobbies(question):
+    plugin = make(mode="freeform", freeform_text="爱好是喝茶。最喜欢日本料理。")
+    plugin.recent.add({"message_id": "m", "session_id": "s", "processed_plain_text": question})
+    assert plugin.snapshot(question)["status"] == "unset"
+    assert not plugin.hint({"session_id": "s"})
+    assert plugin.freeform_matches("你有什么兴趣？") == ["爱好是喝茶", "最喜欢日本料理"]
+
+
+def test_freeform_matches_specific_subjects_without_a_category_dictionary():
+    plugin = make(mode="freeform", freeform_text="爱好是喝茶。最喜欢日本料理。冬天去滑冰。")
+    assert plugin.freeform_matches("你喜欢滑冰吗？") == ["冬天去滑冰"]
+    assert plugin.freeform_matches("你平时都有哪些兴趣爱好？") == ["爱好是喝茶", "最喜欢日本料理"]
