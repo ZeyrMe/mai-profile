@@ -16,6 +16,15 @@ from .llm_json import strip_json_fence
 from .runtime import RecentMessages, StateFile, inject, optional_api, render, result
 
 ROUTINE_TOPICS = ("routine", "作息", "几点睡", "几点起", "睡觉习惯")
+FREEFORM_TOPICS = (
+    (*ROUTINE_TOPICS, "起床", "睡觉", "点睡", "点起", "早睡", "早起", "熬夜", "晚睡", "午睡"),
+    ("年龄", "岁数", "多大", "几岁", "多少岁", "age"),
+    ("生日", "出生", "生于"),
+    ("学校", "大学", "读书", "上学", "就读"),
+    ("城市", "住哪", "住在", "居住", "定居"),
+    ("老家", "家乡", "哪里人", "哪儿人", "来自"),
+    ("爱好", "兴趣", "喜欢", "喜好"),
+)
 
 
 class Plugin(EcosystemMixin, MaiBotPlugin):
@@ -40,6 +49,7 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
 
     def console_text(self):
         entries = self.profile_entries()
+        self.clarity.prune(self.config)
         stages = {"未透露": 0, "已给线索": 0, "已公开": 0}
         progress = []
         for key in self.clarity.rows:
@@ -76,6 +86,7 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             self.clarity = Clarity()
             self.known.clear()
             if self.store:
+                self.store.data.pop("clarity", None)
                 await self.store.commit()
             return
         await super().on_config_widget_action(action_id)
@@ -88,6 +99,7 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             self.ctx.paths.data_dir / "disclosure.json", {"schema_version": 1, "known": {}}
         )
         self.known = self.store.data["known"]
+        await self.restore_clarity()
         self.ctx.logger.info("麦设已加载")
 
     async def on_unload(self):
@@ -98,7 +110,20 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
 
     async def on_config_update(self, scope, config_data, version):
         self.receipt_generation += 1
-        pass
+        await self.restore_clarity()
+
+    async def restore_clarity(self):
+        if not self.store:
+            return
+        raw = self.store.data.get("clarity") or {}
+        self.clarity = Clarity.restore(raw, self.config, self.profile_entries())
+        if raw:
+            await self.save_clarity()
+
+    async def save_clarity(self):
+        if self.store:
+            self.store.data["clarity"] = self.clarity.dump(self.config, self.profile_entries())
+            await self.store.commit()
 
     def matching(self, entry, topic):
         words = [entry.key, *entry.topics]
@@ -108,6 +133,44 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             if rule.topic in entry.topics or rule.topic == entry.key:
                 words.extend(rule.words)
         return any(word and word.casefold() in topic.casefold() for word in words)
+
+    def freeform_matches(self, topic):
+        if self.config.mode != "freeform" or not self.config.freeform_text:
+            return []
+        paragraphs = [
+            part.strip() for part in re.split(r"[。！？!?；;\n]+", self.config.freeform_text) if part.strip()
+        ]
+        query = topic.strip().casefold()
+        if query in ("", "档案", "人设", "profile"):
+            return paragraphs
+        words = {
+            part
+            for part in re.split(
+                r"[\W_]+|请问|告诉我|平时|最近|今天|现在|什么|怎么|有没有|能不能|可以|"
+                r"你|您|我|吗|嘛|呀|啊|呢|的|最|是|了|会",
+                query,
+            )
+            if len(part) >= 2
+        }
+        pairs = {pair for word in words for pair in re.findall(r"(?=([\u3400-\u9fff]{2}))", word)}
+        if len(query) >= 2 or (query.isalnum() and query not in "你您我吗嘛呀啊呢的是了会"):
+            words.add(query)
+        for rule in self.config.trigger_rules:
+            terms = [term.strip().casefold() for term in [rule.topic, *rule.words] if term.strip()]
+            if any(term in query for term in terms):
+                words.update(terms)
+        for aliases in FREEFORM_TOPICS:
+            if any(alias in query for alias in aliases):
+                words.update(aliases)
+        matches = []
+        partial = []
+        for part in paragraphs:
+            folded = part.casefold()
+            if any(word in folded for word in words) or ("年龄" in words and re.search(r"\d+\s*岁", part)):
+                matches.append(part)
+            elif pairs and not pairs.isdisjoint(re.findall(r"(?=([\u3400-\u9fff]{2}))", folded)):
+                partial.append(part)
+        return matches or partial
 
     @staticmethod
     def disclosure_key(chat, entry):
@@ -169,14 +232,8 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             not topic or any(word in topic for word in ("喜好", "雷区", "喜欢"))
         ):
             rows.append({"key": "喜好雷区", "value": self.config.likes_and_dislikes, "status": "public"})
-        if self.config.mode == "freeform" and self.config.freeform_text:
-            paragraphs = [
-                part.strip() for part in re.split(r"[。！？\n]+", self.config.freeform_text) if part.strip()
-            ]
-            if topic and topic.casefold() not in ("档案", "人设", "profile"):
-                paragraphs = [part for part in paragraphs if topic.casefold() in part.casefold()]
-            if paragraphs:
-                rows.append({"key": "freeform", "value": "。".join(paragraphs), "status": "public"})
+        if paragraphs := self.freeform_matches(topic):
+            rows.append({"key": "freeform", "value": "。".join(paragraphs), "status": "public"})
         return {
             "entries": rows,
             "boundary": self.config.privacy_boundary,
@@ -236,6 +293,7 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
                     if row.disclosure == "shy" and row.visibility != "private" and self.matching(row, text)
                 ]
                 if candidates:
+                    generation = self.receipt_generation
                     bot = await optional_api(
                         self.ctx, "zeyr.mai-circle.is_bot", platform=chat.platform, user_id=chat.user_id
                     )
@@ -252,14 +310,20 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
                     multiplier = (self.config.private_multiplier if chat.kind == "private" else 1) * (
                         1 + float((relation or {}).get("relax_bonus", 0)) * self.config.relation_multiplier
                     )
+                    if generation != self.receipt_generation:
+                        return {"action": "continue"}
+                    self.clarity.prune(self.config)
+                    changed = False
                     for row in candidates:
-                        self.clarity.advance(
+                        changed |= self.clarity.advance(
                             (chat.stream_id, chat.user_id, row.key),
                             str((message or {}).get("message_id") or ""),
                             row.resistance,
                             multiplier,
                             self.config,
                         )
+                    if changed:
+                        await self.save_clarity()
         return {"action": "continue"}
 
     @HookHandler("send_service.after_send")
@@ -349,6 +413,7 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
                     for word in words
                 )
                 or any(word in text.casefold() for word in ROUTINE_TOPICS)
+                or (text.strip() and self.freeform_matches(text))
             )
         ]
         if not hits:
@@ -357,12 +422,15 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
         text = str(latest.get("processed_plain_text") or "")
         chat = ChatIdentity.from_message(latest)
         data = self.snapshot(text, chat.stream_id, chat.user_id, chat)
-        rows = [
-            "。".join(filter(None, (render(self.config.snapshot_template, **entry), entry.get("policy"))))
-            if "value" in entry
-            else str(entry.get("teaser") or entry.get("policy") or "")
-            for entry in data["entries"]
-        ]
+        rows = []
+        for entry in data["entries"]:
+            if "value" not in entry:
+                rows.append(str(entry.get("teaser") or entry.get("policy") or ""))
+            elif entry["key"] == "freeform":
+                rows.append(entry["value"][: self.config.hint_chars])
+            else:
+                text = render(self.config.snapshot_template, **entry)
+                rows.append("。".join(filter(None, (text, entry.get("policy")))))
         boundary = data["boundary"]
         if not rows and data.get("policy"):
             rows = [data["policy"]]
@@ -389,16 +457,17 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             return {"action": "continue"}
         return inject(kwargs, "mai-profile", self.hint(kwargs), self.config.hint_chars)
 
-    @API("panel_snapshot", public=True, version="1")
+    @API("panel_snapshot", public=False, version="1")
     async def api_panel_snapshot(self, topic: str = "", **kwargs):
+        self.clarity.prune(self.config)
         entries_out = [
             {
                 "key": row.key,
-                "value": row.value,
+                "value": "" if "private" in (row.visibility, row.disclosure) else row.value,
                 "disclosure": "private" if row.visibility == "private" else row.disclosure,
                 "visibility": row.visibility,
                 "resistance": row.resistance,
-                "teaser": row.teaser,
+                "teaser": "" if "private" in (row.visibility, row.disclosure) else row.teaser,
                 "topics": list(row.topics),
             }
             for row in self.profile_entries()
@@ -447,15 +516,11 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             }
         )
 
-    @API("panel_action", public=True, version="1")
+    @API("panel_action", public=False, version="1")
     async def api_panel_action(self, action: str, payload: dict | None = None, **kwargs):
         data = dict(payload or {})
         if action == "reset_clarity":
-            self.receipt_generation += 1
-            self.clarity = Clarity()
-            self.known.clear()
-            if self.store:
-                await self.store.commit()
+            await self.on_config_widget_action(action)
             return result({"reset": True})
         if action == "set_group_scope":
             try:

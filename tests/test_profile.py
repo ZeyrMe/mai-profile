@@ -84,3 +84,42 @@ def test_matched_profile_fills_budget_before_privacy_boundary():
 def test_snapshot_routine_and_likes_use_chinese_keys():
     plugin = make(routine_note="早起", likes_and_dislikes="喜欢猫")
     assert {row["key"] for row in plugin.snapshot()["entries"]} == {"作息习惯", "喜好雷区"}
+
+
+async def test_freeform_selects_matching_fragments_for_tools_and_inbound_hints():
+    plugin = make(
+        mode="freeform",
+        freeform_text="我来自杭州。毕业于浙江大学！夜里十二点睡觉；喜欢冰美式。年龄 21 岁。星座是天秤座。",
+        trigger_rules=[{"topic": "星座", "words": ["占星"]}],
+    )
+    for question, expected in (
+        ("你是哪儿人？", "我来自杭州"),
+        ("你在哪上学？", "毕业于浙江大学"),
+        ("routine", "夜里十二点睡觉"),
+        ("你今年多大了？", "年龄 21 岁"),
+        ("请问你喜欢喝什么？", "喜欢冰美式"),
+        ("你的占星资料呢？", "星座是天秤座"),
+    ):
+        data = (await plugin.query_profile(question, stream_id="s", user_id="u"))["data"]
+        assert [row["value"] for row in data["entries"]] == [expected]
+        plugin.recent.add({"message_id": "m", "session_id": "s", "processed_plain_text": question})
+        assert expected in plugin.hint({"session_id": "s"})
+    plugin.recent.add({"message_id": "m", "session_id": "s", "processed_plain_text": "今天下雨吗？"})
+    assert not plugin.hint({"session_id": "s"})
+    assert plugin.snapshot("今天下雨吗？")["status"] == "unset"
+    assert "浙江大学" in str(plugin.snapshot("人设"))
+
+
+def test_long_freeform_hit_still_fits_the_hint_budget():
+    plugin = make(mode="freeform", freeform_text="爱好是" + "旅行" * 80, hint_chars=16)
+    plugin.recent.add({"message_id": "m", "session_id": "s", "processed_plain_text": "你的爱好是什么？"})
+    text = plugin.hint({"session_id": "s"})
+    assert "旅行" in text and len(text) <= 16
+
+
+def test_freeform_matches_unconfigured_subjects_without_matching_question_particles():
+    plugin = make(mode="freeform", freeform_text="我家养了一只猫。篮球打得不错。平时骑车上班。")
+    assert plugin.snapshot("猫")["entries"][0]["value"] == "我家养了一只猫"
+    assert plugin.snapshot("请问你打篮球吗？")["entries"][0]["value"] == "篮球打得不错"
+    assert plugin.snapshot("你平时看电影吗？")["status"] == "unset"
+    assert plugin.snapshot("我")["status"] == "unset"

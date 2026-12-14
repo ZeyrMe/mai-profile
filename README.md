@@ -2,7 +2,7 @@
 
 更灵活的麦麦角色人设与资料管理插件：支持分栏档案与纯文本双模式，按话题按需读取不占聊天上下文；未填写细节自动引导回复不瞎编，保密设定支持追问后逐步公开。支持 QQ 群聊/私聊白名单与 WebUI 配置。
 
-![Version](https://img.shields.io/badge/version-0.3.0-brightgreen)
+![Version](https://img.shields.io/badge/version-0.4.0-brightgreen)
 ![MaiBot](https://img.shields.io/badge/MaiBot-1.4.8%2B-2f81f7)
 ![SDK](https://img.shields.io/badge/SDK-2.23.0-0e8a16)
 ![Python](https://img.shields.io/badge/Python-3.12%2B-3776ab)
@@ -11,7 +11,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | `0.3.0` |
+| 当前版本 | `0.4.0` |
 | 兼容范围 | MaiBot `1.4.8+` / SDK `2.23.0` |
 | 额外依赖 | 无额外第三方依赖 |
 | 问题反馈 | [GitHub Issues](https://github.com/ZeyrMe/mai-profile/issues) |
@@ -43,6 +43,9 @@
 ## 使用前注意
 
 - **与人设正文共存**：`freeform` 模式下的正文默认可被模型查询；不想直接说破或绝对保密的事实，统一放进 **保密设定**（`private` 条目在代码层不会传给模型）。
+- 自由正文按句匹配问题里的关键词、常见问法和 `trigger_rules`。例如正文写“我来自杭州。喜欢冰美式。”，问“你是哪里人？”时只会选中第一句。空话题或明确查询“档案”“人设”“profile”会返回全部公开正文。
+- 追问进度按会话、用户和设定分开保存在数据目录的 `disclosure.json`，重启期间继续冷却。到期或设定值变更后重置对应进度。已确认说出口的设定按会话单独保留。
+- 使用 `mai-panel` 时，MaiBot 1.4.8 须安装套件的宿主联动补丁，才能读取面板快照或重置进度。面板隐藏 `private` 的值与线索，编辑请前往麦设配置页。
 - **验证加载成功**：启动日志出现 `麦设已加载`，且 WebUI 顶部状态面板能显示公开/保密条目计数即生效。
 
 <details>
@@ -85,6 +88,7 @@ words = ["老家", "哪里人", "在哪个城市"]
 | `routine_note` | `""` | 日常作息描述，与 `mai-day` 联动时用于每日日程参考 |
 | `guarded_entries` | `[]` | 存放 `shy` 或 `private` 类设定；不填 `teaser` 时不会提前泄露内容 |
 | `half_life_minutes` | `30` | 高级设置：无人继续追问时，已累积追问进度的半衰期（分钟） |
+| `clarity_ttl_minutes` | `1440` | 自最后一次有效追问起保留进度的分钟数，范围 1 至 43200 |
 | `private_multiplier` | `1.2` | 高级设置：私聊追问相对于群聊的进度倍率 |
 | `unset_policy` | 内置中文提示 | 高级设置：遇到未设定话题时给模型的回复引导 |
 

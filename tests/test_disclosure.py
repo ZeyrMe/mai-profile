@@ -170,3 +170,59 @@ async def test_reset_action_erases_progress_and_console_does_not_show_facts():
     assert "VALUE_SECRET" not in str(await plugin.get_config_widget_state())
     await plugin.on_config_widget_action("reset_clarity")
     assert not plugin.clarity.rows
+
+
+async def test_clarity_survives_restart_decays_and_expires_per_user(tmp_path, monkeypatch):
+    import logging
+
+    clock = [1_800_000_000.0]
+    monkeypatch.setattr(module.time, "time", lambda: clock[0])
+
+    async def loaded():
+        plugin = make()
+        plugin._set_context(
+            SimpleNamespace(
+                api=SimpleNamespace(get=AsyncMock(return_value=None)),
+                paths=SimpleNamespace(data_dir=tmp_path),
+                logger=logging.getLogger(__name__),
+            )
+        )
+        await plugin.on_load()
+        return plugin
+
+    plugin = await loaded()
+    message = {
+        "session_id": "s",
+        "message_id": "m",
+        "processed_plain_text": "告诉我秘密呀？",
+        "message_info": {"user_info": {"user_id": "u"}},
+    }
+    key = ("s", "u", "秘密")
+    await plugin.remember(message)
+    first = plugin.clarity.value(key, plugin.config)
+    assert first > 0
+    stored = plugin.store.path.read_text()
+    assert "VALUE_SECRET" not in stored and "告诉我" not in stored
+    clock[0] += plugin.config.half_life_minutes * 60
+    resumed = await loaded()
+    await resumed.remember(message)
+    assert resumed.clarity.value(key, resumed.config) == pytest.approx(first / 2, abs=0.0001)
+    assert resumed.clarity.value(("s", "other", "秘密"), resumed.config) == 0
+    clock[0] += plugin.config.clarity_ttl_minutes * 60
+    expired = await loaded()
+    assert not expired.clarity.rows and not expired.clarity.seen
+    assert not expired.store.data["clarity"]["rows"]
+    await expired.remember(message)
+    await expired.api_panel_action("reset_clarity")
+    assert not (await loaded()).clarity.rows
+
+
+def test_changed_fact_and_invalid_records_do_not_restore_progress():
+    plugin = make()
+    key = ("s", "u", "秘密")
+    plugin.clarity.advance(key, "m", "low", 1, plugin.config)
+    data = plugin.clarity.dump(plugin.config, plugin.profile_entries())
+    data["rows"].extend([None, {}, {"key": [[1], "u", "秘密"]}])
+    plugin.config.guarded_entries[0].value = "新内容"
+    restored = module.Clarity.restore(data, plugin.config, plugin.profile_entries())
+    assert not restored.rows and not restored.seen

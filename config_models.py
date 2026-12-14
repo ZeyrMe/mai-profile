@@ -238,6 +238,13 @@ class Config(PluginConfigBase):
             "hint": "单位：分钟（默认 30）。过一段时间没人追问后，已累积的进度会逐渐回落。",
         },
     )
+    clarity_ttl_minutes: int = Field(
+        default=1440,
+        ge=1,
+        le=43200,
+        description="距上次有效追问超过这个时长就清除进度，不影响已经坦白的记忆。",
+        json_schema_extra={"label": "进度保留分钟", "hint": "重启后继续冷却，默认保留 24 小时。"},
+    )
     shy_increment: float = Field(
         default=0.25,
         gt=0,

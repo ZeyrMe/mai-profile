@@ -15,6 +15,7 @@ withheld_policy = "心里清楚，但眼下还不想直说，可以先绕开或�
 teaser_policy = "被追问多次后有点松动，可以隐约透露一点线索，但先别直接说破。"
 revealed_policy = "被反复追问后可以顺着话头说出来。"
 half_life_minutes = 30
+clarity_ttl_minutes = 1440
 shy_increment = 0.25
 shy_jitter = 0.04
 resistance_low = 1.4
